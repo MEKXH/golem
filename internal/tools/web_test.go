@@ -172,3 +172,79 @@ func TestWebFetch_TruncatesLargeContent(t *testing.T) {
 		t.Fatalf("expected content length <= 64, got %d", len(out.Content))
 	}
 }
+
+func TestHtmlToText(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "basic text",
+			input:    "Hello World",
+			expected: "Hello World",
+		},
+		{
+			name:     "simple tags",
+			input:    "<p>Hello <b>World</b></p>",
+			expected: "Hello World",
+		},
+		{
+			name:     "scripts and styles",
+			input:    "<html><head><script>alert(1)</script><style>body { color: red }</style></head><body>Hello</body></html>",
+			expected: "Hello",
+		},
+		{
+			name:     "multiple spaces",
+			input:    "<p>Hello    \n\t World</p>",
+			expected: "Hello World",
+		},
+		{
+			name:     "html entities",
+			input:    "<p>Hello &amp; World</p>",
+			expected: "Hello & World",
+		},
+		{
+			name:     "malformed tags",
+			input:    "Hello < World >",
+			expected: "Hello",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := htmlToText(tt.input)
+			if got != tt.expected {
+				t.Errorf("htmlToText() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestHtmlToText_EdgeCases(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "ends exactly with script",
+			input:    "text <script",
+			expected: "text <script",
+		},
+		{
+			name:     "ends exactly with style",
+			input:    "text <style",
+			expected: "text <style",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := htmlToText(tt.input)
+			if got != tt.expected {
+				t.Errorf("htmlToText() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
