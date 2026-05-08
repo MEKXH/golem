@@ -65,3 +65,11 @@
 ## 2026-03-22 - Fast Whitespace Normalization
 **Learning:** Normalizing multiple spaces to a single space using a regular expression like `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` is heavily reliant on the regex state machine and engine, which is slow and requires multiple allocations in the execution path. For large HTML documents or strings, this causes measurable performance degradation.
 **Action:** Replace `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` with the highly optimized Go standard library functions `strings.Join(strings.Fields(s), " ")`. `strings.Fields` is optimized to split strings by whitespace fast, and `strings.Join` pre-allocates the exact required buffer length, leading to zero intermediate string allocations and drastically faster execution times.
+
+## 2026-05-08 - Zero-Allocation HTML Parsing
+**Learning:** Parsing simple HTML tags (like <script>, <style>) using multiple passes of `regexp.MustCompile("...").ReplaceAllString` is slow due to regex engine overhead and intermediate string allocations. For basic text extraction, this results in O(N*M) performance and heavy GC pressure.
+**Action:** Replace regular expressions with a manual, single-pass character iteration using `strings.Builder`. Manually track tags by matching specific keywords, then locate closing tags using `strings.IndexIgnoreCase` or `strings.IndexByte`, skipping the matched portions. This achieves near zero-allocation parsing.
+
+## 2026-05-08 - Safe Slice Length Bounds Checking
+**Learning:** When executing manual byte array parsing (e.g., zero-allocation tag tracking with `strings.Builder`), if you check the length of a remaining slice `rem` against `n` and then immediately index `rem[n]` (e.g., `len(rem) >= 7` then `isSpaceOrGreater(rem[7])`), you will trigger an index-out-of-bounds panic when the slice is exactly length `n`. This happens because `rem[7]` demands a length of at least 8.
+**Action:** When bounds-checking a slice before an index access, always ensure `len(slice) > n` or `len(slice) >= n + 1` before accessing `slice[n]`. Added new edge case tests to catch exactly this scenario.

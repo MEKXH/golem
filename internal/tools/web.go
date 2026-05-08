@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,91 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func isSpaceOrGreater(c byte) bool {
+	return c == ' ' || c == '>' || c == '\n' || c == '\r' || c == '\t' || c == '/'
+}
+
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var builder strings.Builder
+	builder.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		if input[i] == '<' {
+			rem := input[i:]
+
+			if len(rem) >= 8 && (rem[1] == 's' || rem[1] == 'S') &&
+				(rem[2] == 'c' || rem[2] == 'C') &&
+				(rem[3] == 'r' || rem[3] == 'R') &&
+				(rem[4] == 'i' || rem[4] == 'I') &&
+				(rem[5] == 'p' || rem[5] == 'P') &&
+				(rem[6] == 't' || rem[6] == 'T') &&
+				isSpaceOrGreater(rem[7]) {
+
+				endIdx := indexIgnoreCase(rem, "</script>")
+				if endIdx != -1 {
+					i += endIdx + 9
+					builder.WriteByte(' ')
+					continue
+				}
+			}
+
+			if len(rem) >= 7 && (rem[1] == 's' || rem[1] == 'S') &&
+				(rem[2] == 't' || rem[2] == 'T') &&
+				(rem[3] == 'y' || rem[3] == 'Y') &&
+				(rem[4] == 'l' || rem[4] == 'L') &&
+				(rem[5] == 'e' || rem[5] == 'E') &&
+				isSpaceOrGreater(rem[6]) {
+
+				endIdx := indexIgnoreCase(rem, "</style>")
+				if endIdx != -1 {
+					i += endIdx + 8
+					builder.WriteByte(' ')
+					continue
+				}
+			}
+
+			endIndex := strings.IndexByte(rem, '>')
+			if endIndex == -1 {
+				builder.WriteByte('<')
+				i++
+			} else {
+				i += endIndex + 1
+				builder.WriteByte(' ')
+			}
+		} else {
+			builder.WriteByte(input[i])
+			i++
+		}
+	}
+
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
