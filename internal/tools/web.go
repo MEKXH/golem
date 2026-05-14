@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -345,10 +342,98 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	input = removeTagIgnoreCase(input, "<script", "</script>")
+	input = removeTagIgnoreCase(input, "<style", "</style>")
+
+	var builder strings.Builder
+	builder.Grow(len(input))
+
+	for i := 0; i < len(input); {
+		c := input[i]
+		if c == '<' {
+			end := strings.IndexByte(input[i:], '>')
+			if end != -1 {
+				builder.WriteByte(' ')
+				i += end + 1
+				continue
+			}
+		}
+		builder.WriteByte(c)
+		i++
+	}
+
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
+}
+
+func removeTagIgnoreCase(s, startTag, endTag string) string {
+	var builder strings.Builder
+	builder.Grow(len(s))
+
+	for {
+		start := indexIgnoreCase(s, startTag)
+		if start == -1 {
+			builder.WriteString(s)
+			break
+		}
+
+		endIndex := -1
+		for i := start + len(startTag); i < len(s); i++ {
+			if s[i] == '>' {
+				endIndex = i
+				break
+			}
+		}
+
+		if endIndex == -1 {
+			builder.WriteString(s[:start+1])
+			s = s[start+1:]
+			continue
+		}
+
+		end := indexIgnoreCase(s[start:], endTag)
+		if end == -1 {
+			builder.WriteString(s)
+			break
+		}
+		end += start
+
+		builder.WriteString(s[:start])
+		builder.WriteByte(' ')
+		s = s[end+len(endTag):]
+	}
+
+	return builder.String()
+}
+
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1 := s[i+j]
+			c2 := substr[j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }
