@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,84 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1 := s[i+j]
+			c2 := substr[j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var b strings.Builder
+	b.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		c := input[i]
+		if c == '<' {
+			// Find end of tag
+			end := strings.IndexByte(input[i:], '>')
+			if end == -1 {
+				// Unclosed tag
+				b.WriteString(input[i:])
+				break
+			}
+
+			tagLen := end + 1
+			tagContent := input[i : i+tagLen]
+
+			// Check if it's a script or style start tag
+			if indexIgnoreCase(tagContent, "<script") == 0 {
+				// Find </script>
+				closeIdx := indexIgnoreCase(input[i+tagLen:], "</script>")
+				if closeIdx != -1 {
+					i += tagLen + closeIdx + 9
+					b.WriteByte(' ')
+					continue
+				}
+			} else if indexIgnoreCase(tagContent, "<style") == 0 {
+				// Find </style>
+				closeIdx := indexIgnoreCase(input[i+tagLen:], "</style>")
+				if closeIdx != -1 {
+					i += tagLen + closeIdx + 8
+					b.WriteByte(' ')
+					continue
+				}
+			}
+
+			// Skip tag
+			i += tagLen
+			b.WriteByte(' ')
+		} else {
+			b.WriteByte(c)
+			i++
+		}
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
