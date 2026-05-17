@@ -26,11 +26,38 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1 := s[i+j]
+			c2 := substr[j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -345,10 +372,82 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var b strings.Builder
+	b.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		if input[i] == '<' {
+			remLen := len(input) - i
+
+			// Check for <script...
+			isScript := false
+			if remLen > 7 {
+				c1 := input[i+1] | 0x20
+				c2 := input[i+2] | 0x20
+				c3 := input[i+3] | 0x20
+				c4 := input[i+4] | 0x20
+				c5 := input[i+5] | 0x20
+				c6 := input[i+6] | 0x20
+				if c1 == 's' && c2 == 'c' && c3 == 'r' && c4 == 'i' && c5 == 'p' && c6 == 't' {
+					c7 := input[i+7]
+					if c7 == '>' || c7 == ' ' || c7 == '\t' || c7 == '\n' || c7 == '\r' {
+						isScript = true
+					}
+				}
+			}
+
+			if isScript {
+				endIdx := indexIgnoreCase(input[i:], "</script>")
+				if endIdx != -1 {
+					b.WriteString(" ")
+					i += endIdx + 9
+					continue
+				}
+			}
+
+			// Check for <style...
+			isStyle := false
+			if remLen > 6 {
+				c1 := input[i+1] | 0x20
+				c2 := input[i+2] | 0x20
+				c3 := input[i+3] | 0x20
+				c4 := input[i+4] | 0x20
+				c5 := input[i+5] | 0x20
+				if c1 == 's' && c2 == 't' && c3 == 'y' && c4 == 'l' && c5 == 'e' {
+					c6 := input[i+6]
+					if c6 == '>' || c6 == ' ' || c6 == '\t' || c6 == '\n' || c6 == '\r' {
+						isStyle = true
+					}
+				}
+			}
+
+			if isStyle {
+				endIdx := indexIgnoreCase(input[i:], "</style>")
+				if endIdx != -1 {
+					b.WriteString(" ")
+					i += endIdx + 8
+					continue
+				}
+			}
+
+			// Just a normal tag
+			endIdx := strings.IndexByte(input[i:], '>')
+			if endIdx == -1 {
+				b.WriteByte('<')
+				i++
+				continue
+			}
+			b.WriteString(" ")
+			i += endIdx + 1
+			continue
+		}
+
+		b.WriteByte(input[i])
+		i++
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
