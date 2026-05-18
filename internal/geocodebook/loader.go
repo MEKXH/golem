@@ -143,10 +143,13 @@ func (l *Loader) RenderPattern(name string, values map[string]string) (*Rendered
 		resolved[key] = value
 	}
 
-	sql := found.Template
+	// Optimization: Use a single-pass strings.NewReplacer instead of sequential strings.ReplaceAll calls.
+	// This prevents multiple intermediate string allocations and avoids non-deterministic cascading replacements.
+	replacements := make([]string, 0, len(resolved)*2)
 	for key, value := range resolved {
-		sql = strings.ReplaceAll(sql, "{{"+key+"}}", value)
+		replacements = append(replacements, "{{"+key+"}}", value)
 	}
+	sql := strings.NewReplacer(replacements...).Replace(found.Template)
 	if strings.Contains(sql, "{{") {
 		return nil, fmt.Errorf("unresolved placeholders remain in rendered SQL")
 	}
