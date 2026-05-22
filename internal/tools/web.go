@@ -26,11 +26,35 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+func indexIgnoreCase(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if n > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-n; i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -345,10 +369,33 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(input))
+	for i := 0; i < len(input); {
+		if input[i] == '<' {
+			rem := input[i:]
+			if len(rem) >= 7 && indexIgnoreCase(rem[:7], "<script") == 0 {
+				if idx := indexIgnoreCase(rem[7:], "</script>"); idx != -1 {
+					i += 7 + idx + 9
+					b.WriteByte(' ')
+					continue
+				}
+			} else if len(rem) >= 6 && indexIgnoreCase(rem[:6], "<style") == 0 {
+				if idx := indexIgnoreCase(rem[6:], "</style>"); idx != -1 {
+					i += 6 + idx + 8
+					b.WriteByte(' ')
+					continue
+				}
+			}
+			if end := strings.IndexByte(rem, '>'); end != -1 {
+				i += end + 1
+				b.WriteByte(' ')
+				continue
+			}
+		}
+		b.WriteByte(input[i])
+		i++
+	}
+	s := html.UnescapeString(b.String())
+	return strings.Join(strings.Fields(s), " ")
 }

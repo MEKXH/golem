@@ -65,3 +65,7 @@
 ## 2026-03-22 - Fast Whitespace Normalization
 **Learning:** Normalizing multiple spaces to a single space using a regular expression like `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` is heavily reliant on the regex state machine and engine, which is slow and requires multiple allocations in the execution path. For large HTML documents or strings, this causes measurable performance degradation.
 **Action:** Replace `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` with the highly optimized Go standard library functions `strings.Join(strings.Fields(s), " ")`. `strings.Fields` is optimized to split strings by whitespace fast, and `strings.Join` pre-allocates the exact required buffer length, leading to zero intermediate string allocations and drastically faster execution times.
+
+## 2026-03-24 - Zero-Allocation HTML Tag Stripping
+**Learning:** Using `regexp.MustCompile` and `ReplaceAllString` for basic HTML tag stripping and `<script>`/`<style>` removal incurs massive regex engine overhead and intermediate string allocations. Manual iteration with `strings.Builder` and byte manipulation is far faster.
+**Action:** When performing basic HTML-to-text conversion or tag stripping in high-throughput paths, avoid the `regexp` package entirely. Instead, use a single-pass character iteration loop with `strings.Builder` and manual state tracking.
