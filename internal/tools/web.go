@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,88 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// indexIgnoreCase is a fast, zero-allocation helper for locating tags
+func indexIgnoreCase(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+
+	c0 := substr[0]
+	c0Upper := c0
+	if c0 >= 'a' && c0 <= 'z' {
+		c0Upper = c0 - ('a' - 'A')
+	}
+
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c != c0 && c != c0Upper {
+			continue
+		}
+
+		match := true
+		for j := 1; j < n; j++ {
+			c1 := s[i+j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c1 != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+// htmlToText converts HTML content to plain text efficiently without regex overhead
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	if input == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	b.Grow(len(input))
+
+	for i := 0; i < len(input); {
+		if i+7 <= len(input) && indexIgnoreCase(input[i:i+7], "<script") == 0 {
+			if endIdx := indexIgnoreCase(input[i:], "</script>"); endIdx != -1 {
+				i += endIdx + 9
+				b.WriteByte(' ')
+				continue
+			}
+		}
+		if i+6 <= len(input) && indexIgnoreCase(input[i:i+6], "<style") == 0 {
+			if endIdx := indexIgnoreCase(input[i:], "</style>"); endIdx != -1 {
+				i += endIdx + 8
+				b.WriteByte(' ')
+				continue
+			}
+		}
+
+		if input[i] == '<' {
+			if endIdx := strings.IndexByte(input[i:], '>'); endIdx != -1 {
+				i += endIdx + 1
+				b.WriteByte(' ')
+				continue
+			} else {
+				// Malformed HTML: unclosed tag, gracefully write literal and break
+				b.WriteString(input[i:])
+				break
+			}
+		}
+
+		b.WriteByte(input[i])
+		i++
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
