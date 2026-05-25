@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -345,10 +342,57 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		if input[i] == '<' {
+			if i+7 <= len(input) && strings.EqualFold(input[i:i+7], "<script") {
+				endIdx := indexIgnoreCase(input[i:], "</script>")
+				if endIdx != -1 {
+					i += endIdx + 9
+					sb.WriteByte(' ')
+					continue
+				}
+			} else if i+6 <= len(input) && strings.EqualFold(input[i:i+6], "<style") {
+				endIdx := indexIgnoreCase(input[i:], "</style>")
+				if endIdx != -1 {
+					i += endIdx + 8
+					sb.WriteByte(' ')
+					continue
+				}
+			}
+
+			endTagIdx := strings.IndexByte(input[i:], '>')
+			if endTagIdx != -1 {
+				i += endTagIdx + 1
+				sb.WriteByte(' ')
+				continue
+			}
+		}
+
+		sb.WriteByte(input[i])
+		i++
+	}
+
+	s := html.UnescapeString(sb.String())
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+}
+
+// indexIgnoreCase returns the index of the first instance of substr in s, ignoring case.
+func indexIgnoreCase(s, substr string) int {
+	subLen := len(substr)
+	if subLen == 0 {
+		return 0
+	}
+	if subLen > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-subLen; i++ {
+		if strings.EqualFold(s[i:i+subLen], substr) {
+			return i
+		}
+	}
+	return -1
 }
