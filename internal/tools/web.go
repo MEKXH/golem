@@ -26,11 +26,32 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+// case-insensitive index to avoid strings.ToLower allocation in loop
+func indexIgnoreCase(s, substr string) int {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1, c2 := s[i+j], substr[j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -344,11 +365,43 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// ⚡ Bolt: Fast manual HTML parsing to avoid regexp engine overhead.
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(input))
+	for i := 0; i < len(input); {
+		if input[i] == '<' {
+			end := strings.IndexByte(input[i:], '>')
+			if end == -1 {
+				b.WriteString(input[i:])
+				break
+			}
+			tagEnd := strings.IndexAny(input[i+1:i+end+1], " \t\n\r>")
+			if tagEnd == -1 {
+				tagEnd = end
+			}
+			tagName := input[i+1 : i+1+tagEnd]
+
+			if len(tagName) == 6 && strings.EqualFold(tagName, "script") {
+				if se := indexIgnoreCase(input[i+end+1:], "</script>"); se != -1 {
+					i += end + 1 + se + 9
+				} else {
+					i += end + 1
+				}
+			} else if len(tagName) == 5 && strings.EqualFold(tagName, "style") {
+				if se := indexIgnoreCase(input[i+end+1:], "</style>"); se != -1 {
+					i += end + 1 + se + 8
+				} else {
+					i += end + 1
+				}
+			} else {
+				i += end + 1
+			}
+			b.WriteByte(' ')
+		} else {
+			b.WriteByte(input[i])
+			i++
+		}
+	}
+	return strings.TrimSpace(strings.Join(strings.Fields(html.UnescapeString(b.String())), " "))
 }
