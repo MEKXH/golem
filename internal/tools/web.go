@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,93 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// indexIgnoreCase case-insensitive byte index to avoid overhead of creating new strings in tight loops
+func indexIgnoreCase(s, sub string) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		match := true
+		for j := 0; j < len(sub); j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != sub[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var sb strings.Builder
+	// Allocate a reasonable capacity
+	sb.Grow(len(input) / 2)
+	i := 0
+
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		// check if it's a valid tag (has a closing >)
+		closeIdx := strings.IndexByte(input[i+idx+1:], '>')
+		if closeIdx == -1 {
+			// not a valid tag, just write the '<' and continue
+			sb.WriteString(input[i : i+idx+1])
+			i += idx + 1
+			continue
+		}
+
+		sb.WriteString(input[i : i+idx])
+		i += idx
+
+		rem := input[i:]
+		// Check script (7 chars: <script)
+		if len(rem) >= 7 && indexIgnoreCase(rem[:7], "<script") == 0 {
+			end := indexIgnoreCase(rem, "</script>")
+			if end != -1 {
+				i += end + 9
+				sb.WriteByte(' ')
+				continue
+			}
+			// For unclosed script tag, fallback to ungreedy regex behavior: just skip the start tag
+			endStart := strings.IndexByte(rem, '>')
+			if endStart != -1 {
+				i += endStart + 1
+			} else {
+				i += len(rem)
+			}
+			sb.WriteByte(' ')
+			continue
+		} else if len(rem) >= 6 && indexIgnoreCase(rem[:6], "<style") == 0 {
+			end := indexIgnoreCase(rem, "</style>")
+			if end != -1 {
+				i += end + 8
+				sb.WriteByte(' ')
+				continue
+			}
+			// For unclosed style tag, fallback to ungreedy regex behavior
+			endStart := strings.IndexByte(rem, '>')
+			if endStart != -1 {
+				i += endStart + 1
+			} else {
+				i += len(rem)
+			}
+			sb.WriteByte(' ')
+			continue
+		}
+
+		// skip the tag
+		i += closeIdx + 2 // 1 for the '<', 1 for the '>'
+		sb.WriteByte(' ')
+	}
+
+	s := html.UnescapeString(sb.String())
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
