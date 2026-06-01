@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,101 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// indexIgnoreCase finds the index of a substring case-insensitively without allocations
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+
+	first := substr[0]
+	if first >= 'A' && first <= 'Z' {
+		first += 'a' - 'A'
+	}
+
+	for i := 0; i <= len(s)-len(substr); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == first {
+			match := true
+			for j := 1; j < len(substr); j++ {
+				sc := s[i+j]
+				if sc >= 'A' && sc <= 'Z' {
+					sc += 'a' - 'A'
+				}
+				tc := substr[j]
+				if tc >= 'A' && tc <= 'Z' {
+					tc += 'a' - 'A'
+				}
+				if sc != tc {
+					match = false
+					break
+				}
+			}
+			if match {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var builder strings.Builder
+	builder.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+
+		builder.WriteString(input[i : i+start])
+		i += start
+
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+end+1]
+
+		if len(tagContent) >= 8 && (tagContent[1] == 's' || tagContent[1] == 'S') &&
+		   strings.EqualFold(tagContent[1:7], "script") &&
+		   (tagContent[7] == ' ' || tagContent[7] == '\t' || tagContent[7] == '\n' || tagContent[7] == '\r' || tagContent[7] == '>') {
+
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+			if closeIdx != -1 {
+				i += end + 1 + closeIdx + 9
+				builder.WriteByte(' ')
+				continue
+			}
+		}
+
+		if len(tagContent) >= 7 && (tagContent[1] == 's' || tagContent[1] == 'S') &&
+		   strings.EqualFold(tagContent[1:6], "style") &&
+		   (tagContent[6] == ' ' || tagContent[6] == '\t' || tagContent[6] == '\n' || tagContent[6] == '\r' || tagContent[6] == '>') {
+
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+			if closeIdx != -1 {
+				i += end + 1 + closeIdx + 8
+				builder.WriteByte(' ')
+				continue
+			}
+		}
+
+		i += end + 1
+		builder.WriteByte(' ')
+	}
+
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
