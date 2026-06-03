@@ -26,11 +26,45 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+func indexIgnoreCase(s string, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+
+	lowerSubstr := make([]byte, len(substr))
+	for i := 0; i < len(substr); i++ {
+		c := substr[i]
+		if c >= 'A' && c <= 'Z' {
+			lowerSubstr[i] = c + ('a' - 'A')
+		} else {
+			lowerSubstr[i] = c
+		}
+	}
+
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerSubstr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -344,11 +378,73 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// htmlToText strips HTML tags from input using a zero-allocation byte loop
+// to avoid regexp engine overhead.
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		sb.WriteString(input[i : i+idx])
+		i += idx // now input[i] is '<'
+
+		// check for specific tags
+		isScript := false
+		isStyle := false
+
+		if len(input)-i >= 7 && strings.EqualFold(input[i+1:i+7], "script") {
+			if len(input) > i+7 {
+				c := input[i+7]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+					isScript = true
+				}
+			}
+		} else if len(input)-i >= 6 && strings.EqualFold(input[i+1:i+6], "style") {
+			if len(input) > i+6 {
+				c := input[i+6]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+					isStyle = true
+				}
+			}
+		}
+
+		if isScript {
+			end := indexIgnoreCase(input[i:], "</script>")
+			if end != -1 {
+				i += end + 9
+				sb.WriteByte(' ')
+			} else {
+				i++ // skip unclosed start tag
+			}
+		} else if isStyle {
+			end := indexIgnoreCase(input[i:], "</style>")
+			if end != -1 {
+				i += end + 8
+				sb.WriteByte(' ')
+			} else {
+				i++
+			}
+		} else {
+			// standard tag, find '>'
+			end := strings.IndexByte(input[i:], '>')
+			if end != -1 {
+				i += end + 1
+				sb.WriteByte(' ')
+			} else {
+				sb.WriteString(input[i:])
+				break
+			}
+		}
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
