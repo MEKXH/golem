@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,97 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// indexIgnoreCase is a zero-allocation helper that checks if a string
+// contains a specific lowercase English substring, avoiding strings.ToLower allocations.
+func indexIgnoreCase(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+
+	c0 := substr[0]
+	c0Upper := c0 - ('a' - 'A')
+	if c0 == ' ' {
+		c0Upper = ' '
+	}
+
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c != c0 && c != c0Upper {
+			continue
+		}
+
+		match := true
+		for j := 1; j < n; j++ {
+			c = s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var b strings.Builder
+	b.Grow(len(input)) // pre-allocate maximum possible capacity
+
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+
+		b.WriteString(input[i : i+start])
+		i += start
+
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i+1 : i+end]
+
+		if len(tagContent) >= 6 && indexIgnoreCase(tagContent[:6], "script") == 0 {
+			closingIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+			if closingIdx != -1 {
+				i += end + 1 + closingIdx + 9
+			} else {
+				i += end + 1
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if len(tagContent) >= 5 && indexIgnoreCase(tagContent[:5], "style") == 0 {
+			closingIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+			if closingIdx != -1 {
+				i += end + 1 + closingIdx + 8
+			} else {
+				i += end + 1
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		b.WriteByte(' ')
+		i += end + 1
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
