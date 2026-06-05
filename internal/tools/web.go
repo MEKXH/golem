@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -345,10 +342,75 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		if input[i] == '<' {
+			end := strings.IndexByte(input[i:], '>')
+			if end == -1 {
+				sb.WriteString(input[i:])
+				break
+			}
+			tagContent := input[i : i+end+1]
+
+			if len(tagContent) >= 8 && strings.EqualFold(tagContent[1:8], "script ") || (len(tagContent) >= 8 && strings.EqualFold(tagContent[1:8], "script>")) {
+				closeIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+				if closeIdx != -1 {
+					i = i + end + 1 + closeIdx + 9
+					sb.WriteByte(' ')
+					continue
+				} else {
+					i += end + 1
+					sb.WriteByte(' ')
+					continue
+				}
+			}
+
+			if len(tagContent) >= 7 && strings.EqualFold(tagContent[1:7], "style ") || (len(tagContent) >= 7 && strings.EqualFold(tagContent[1:7], "style>")) {
+				closeIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+				if closeIdx != -1 {
+					i = i + end + 1 + closeIdx + 8
+					sb.WriteByte(' ')
+					continue
+				} else {
+					i += end + 1
+					sb.WriteByte(' ')
+					continue
+				}
+			}
+
+			i += end + 1
+			sb.WriteByte(' ')
+			continue
+		}
+
+		nextIdx := strings.IndexByte(input[i:], '<')
+		if nextIdx == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+		sb.WriteString(input[i : i+nextIdx])
+		i += nextIdx
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
+}
+
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(substr) > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
 }
