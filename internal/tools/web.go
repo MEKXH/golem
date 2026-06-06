@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -345,10 +342,92 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	for i := 0; i < len(input); {
+		if input[i] == '<' {
+			// Find closing tag
+			end := strings.IndexByte(input[i:], '>')
+			if end == -1 {
+				sb.WriteString(input[i:])
+				break
+			}
+
+			tagContent := input[i : i+end+1]
+			i += end + 1
+
+			// Check for <script> and <style> to skip their content
+			if len(tagContent) >= 7 && strings.EqualFold(tagContent[1:7], "script") && (tagContent[7] == ' ' || tagContent[7] == '>') {
+				// skip till </script>
+				closeIdx := indexIgnoreCase(input[i:], "</script>")
+				if closeIdx != -1 {
+					i += closeIdx + 9
+				}
+			} else if len(tagContent) >= 6 && strings.EqualFold(tagContent[1:6], "style") && (tagContent[6] == ' ' || tagContent[6] == '>') {
+				// skip till </style>
+				closeIdx := indexIgnoreCase(input[i:], "</style>")
+				if closeIdx != -1 {
+					i += closeIdx + 8
+				}
+			}
+
+			sb.WriteByte(' ') // Replace tags with space
+		} else {
+			sb.WriteByte(input[i])
+			i++
+		}
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
+}
+
+func indexIgnoreCase(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+
+	c0 := substr[0]
+	c0Upper := c0
+	if c0 >= 'a' && c0 <= 'z' {
+		c0Upper = c0 - ('a' - 'A')
+	} else if c0 >= 'A' && c0 <= 'Z' {
+		c0Upper = c0
+		c0 = c0 + ('a' - 'A')
+	}
+
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c != c0 && c != c0Upper {
+			continue
+		}
+
+		match := true
+		for j := 1; j < n; j++ {
+			cj := s[i+j]
+			sj := substr[j]
+			sjUpper := sj
+			if sj >= 'a' && sj <= 'z' {
+				sjUpper = sj - ('a' - 'A')
+			} else if sj >= 'A' && sj <= 'Z' {
+				sjUpper = sj
+				sj = sj + ('a' - 'A')
+			}
+
+			if cj != sj && cj != sjUpper {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }
