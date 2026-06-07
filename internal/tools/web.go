@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,72 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// indexIgnoreCase performs a case-insensitive substring search without allocations.
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
+}
+
+// htmlToText strips HTML tags from the given string and normalizes whitespace.
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		startIdx := strings.IndexByte(input[i:], '<')
+		if startIdx == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		sb.WriteString(input[i : i+startIdx])
+		i += startIdx
+
+		endIdx := strings.IndexByte(input[i:], '>')
+		if endIdx == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+endIdx+1]
+
+		if len(tagContent) >= 7 && strings.EqualFold(tagContent[1:7], "script") && (len(tagContent) == 7 || tagContent[7] == ' ' || tagContent[7] == '\t' || tagContent[7] == '\n' || tagContent[7] == '\r' || tagContent[7] == '>') {
+			closeIdx := indexIgnoreCase(input[i+endIdx+1:], "</script>")
+			if closeIdx != -1 {
+				i = i + endIdx + 1 + closeIdx + 9
+			} else {
+				i += endIdx + 1
+			}
+			continue
+		}
+
+		if len(tagContent) >= 6 && strings.EqualFold(tagContent[1:6], "style") && (len(tagContent) == 6 || tagContent[6] == ' ' || tagContent[6] == '\t' || tagContent[6] == '\n' || tagContent[6] == '\r' || tagContent[6] == '>') {
+			closeIdx := indexIgnoreCase(input[i+endIdx+1:], "</style>")
+			if closeIdx != -1 {
+				i = i + endIdx + 1 + closeIdx + 8
+			} else {
+				i += endIdx + 1
+			}
+			continue
+		}
+
+		// Replace the stripped tag with a space, to avoid merging words like `<p>a</p><p>b</p>` to `ab`
+		sb.WriteByte(' ')
+		i += endIdx + 1
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
