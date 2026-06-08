@@ -240,14 +240,13 @@ func (m *Manager) RecallContext(query string, recentLimit, keywordLimit int) (Re
 		return RecallResult{}, err
 	}
 	if longTerm != "" {
-		longTermLower := strings.ToLower(longTerm)
-		if containsAnyKeyword(longTermLower, keywords) {
+		if containsAnyKeyword(longTerm, keywords) {
 			result.SourceHits["long_term"]++
 			result.Items = append(result.Items, RecallItem{
 				Source:  "long_term",
 				Date:    "",
 				Path:    m.memoryFile,
-				Excerpt: extractKeywordExcerpt(longTerm, longTermLower, keywords, 380),
+				Excerpt: extractKeywordExcerpt(longTerm, keywords, 380),
 			})
 		}
 	}
@@ -272,8 +271,7 @@ func (m *Manager) RecallContext(query string, recentLimit, keywordLimit int) (Re
 		if content == "" {
 			continue
 		}
-		contentLower := strings.ToLower(content)
-		if !containsAnyKeyword(contentLower, keywords) {
+		if !containsAnyKeyword(content, keywords) {
 			continue
 		}
 
@@ -284,7 +282,7 @@ func (m *Manager) RecallContext(query string, recentLimit, keywordLimit int) (Re
 			Source:  "diary_keyword",
 			Date:    d.date,
 			Path:    d.path,
-			Excerpt: extractKeywordExcerpt(content, contentLower, keywords, 300),
+			Excerpt: extractKeywordExcerpt(content, keywords, 300),
 		})
 	}
 
@@ -347,16 +345,16 @@ func extractRecallKeywords(query string) []string {
 	return keywords
 }
 
-func containsAnyKeyword(contentLower string, keywords []string) bool {
+func containsAnyKeyword(content string, keywords []string) bool {
 	for _, keyword := range keywords {
-		if strings.Contains(contentLower, keyword) {
+		if indexIgnoreCase(content, keyword) >= 0 {
 			return true
 		}
 	}
 	return false
 }
 
-func extractKeywordExcerpt(content, contentLower string, keywords []string, maxLen int) string {
+func extractKeywordExcerpt(content string, keywords []string, maxLen int) string {
 	if maxLen <= 0 {
 		maxLen = 280
 	}
@@ -366,7 +364,7 @@ func extractKeywordExcerpt(content, contentLower string, keywords []string, maxL
 
 	matchIndex := -1
 	for _, keyword := range keywords {
-		idx := strings.Index(contentLower, keyword)
+		idx := indexIgnoreCase(content, keyword)
 		if idx >= 0 && (matchIndex == -1 || idx < matchIndex) {
 			matchIndex = idx
 		}
@@ -425,4 +423,46 @@ func isValidDate(s string) bool {
 		}
 	}
 	return true
+}
+
+// indexIgnoreCase is a fast, zero-allocation helper that returns the index of the first instance of
+// a specific lowercase English substring within a string, avoiding strings.ToLower allocations.
+// It returns -1 if substr is not present in s.
+func indexIgnoreCase(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+
+	c0 := substr[0]
+	c0Upper := c0 - ('a' - 'A')
+	if c0 == ' ' {
+		c0Upper = ' '
+	}
+
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c != c0 && c != c0Upper {
+			continue
+		}
+
+		match := true
+		for j := 1; j < n; j++ {
+			c = s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }
