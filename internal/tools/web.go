@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,86 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func indexIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var b strings.Builder
+	b.Grow(len(input))
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+		b.WriteString(input[i : i+start])
+		i += start
+
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+end+1]
+
+		isScript := false
+		isStyle := false
+
+		if len(tagContent) >= 8 && strings.EqualFold(tagContent[1:7], "script") {
+			c := tagContent[7]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+				isScript = true
+			}
+		}
+
+		if !isScript && len(tagContent) >= 7 && strings.EqualFold(tagContent[1:6], "style") {
+			c := tagContent[6]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+				isStyle = true
+			}
+		}
+
+		if isScript {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+			if closeIdx == -1 {
+				i += end + 1
+			} else {
+				i += end + 1 + closeIdx + 9
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if isStyle {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+			if closeIdx == -1 {
+				i += end + 1
+			} else {
+				i += end + 1 + closeIdx + 8
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		i += end + 1
+		b.WriteByte(' ')
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
