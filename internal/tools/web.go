@@ -26,11 +26,46 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+func indexIgnoreCase(s string, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+	c0 := substr[0]
+	c0Upper := c0 - ('a' - 'A')
+	if c0 == ' ' || c0 < 'a' || c0 > 'z' {
+		c0Upper = c0
+	}
+
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c != c0 && c != c0Upper {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			cj := s[i+j]
+			sj := substr[j]
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != sj {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -345,10 +380,48 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		sb.WriteString(input[i : i+start])
+		i += start
+
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			sb.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+end+1]
+
+		if len(tagContent) > 7 && strings.EqualFold(tagContent[1:7], "script") {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+			if closeIdx != -1 {
+				sb.WriteByte(' ')
+				i += end + 1 + closeIdx + 9
+				continue
+			}
+		} else if len(tagContent) > 6 && strings.EqualFold(tagContent[1:6], "style") {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+			if closeIdx != -1 {
+				sb.WriteByte(' ')
+				i += end + 1 + closeIdx + 8
+				continue
+			}
+		}
+
+		sb.WriteByte(' ')
+		i += end + 1
+	}
+
+	s := html.UnescapeString(sb.String())
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
