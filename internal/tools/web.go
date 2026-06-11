@@ -26,11 +26,42 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+// indexIgnoreCase is a zero-allocation case-insensitive string search.
+func indexIgnoreCase(s string, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1 := s[i+j]
+			c2 := substr[j]
+			if c1 == c2 {
+				continue
+			}
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -344,11 +375,73 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// htmlToText extracts plain text from HTML, removing scripts, styles, and tags.
+// Optimized: Replaces regex with zero-allocation byte parsing to improve performance.
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var b strings.Builder
+	b.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+
+		b.WriteString(input[i : i+start])
+		i += start
+
+		if i+1 >= len(input) {
+			b.WriteByte('<')
+			break
+		}
+
+		tagLen := 0
+		var contentToStrip string
+
+		if i+7 <= len(input) && strings.EqualFold(input[i+1:i+7], "script") {
+			tagLen = 6
+			contentToStrip = "</script>"
+		} else if i+6 <= len(input) && strings.EqualFold(input[i+1:i+6], "style") {
+			tagLen = 5
+			contentToStrip = "</style>"
+		}
+
+		if tagLen > 0 {
+			if i+1+tagLen < len(input) {
+				nextChar := input[i+1+tagLen]
+				if nextChar == ' ' || nextChar == '\t' || nextChar == '\n' || nextChar == '\r' || nextChar == '>' {
+					endIdx := indexIgnoreCase(input[i:], contentToStrip)
+					if endIdx != -1 {
+						i += endIdx + len(contentToStrip)
+						b.WriteByte(' ')
+						continue
+					} else {
+						end := strings.IndexByte(input[i:], '>')
+						if end != -1 {
+							i += end + 1
+						} else {
+							i = len(input)
+						}
+						b.WriteByte(' ')
+						continue
+					}
+				}
+			}
+		}
+
+		end := strings.IndexByte(input[i:], '>')
+		if end != -1 {
+			i += end + 1
+			b.WriteByte(' ')
+		} else {
+			b.WriteByte('<')
+			i++
+		}
+	}
+
+	s := html.UnescapeString(b.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
