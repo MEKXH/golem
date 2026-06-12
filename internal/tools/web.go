@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,73 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func indexIgnoreCase(s string, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+
+	firstLower := substr[0]
+	if firstLower >= 'A' && firstLower <= 'Z' {
+		firstLower += 'a' - 'A'
+	}
+
+	for i := 0; i <= len(s)-len(substr); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == firstLower {
+			if strings.EqualFold(s[i:i+len(substr)], substr) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		start := strings.IndexByte(input[i:], '<')
+		if start == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+		b.WriteString(input[i : i+start])
+		i += start
+
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			b.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+end+1]
+		if len(tagContent) > 7 && strings.EqualFold(tagContent[1:7], "script") {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</script>")
+			if closeIdx != -1 {
+				i += end + 1 + closeIdx + 9
+			} else {
+				i += end + 1
+			}
+		} else if len(tagContent) > 6 && strings.EqualFold(tagContent[1:6], "style") {
+			closeIdx := indexIgnoreCase(input[i+end+1:], "</style>")
+			if closeIdx != -1 {
+				i += end + 1 + closeIdx + 8
+			} else {
+				i += end + 1
+			}
+		} else {
+			i += end + 1
+			b.WriteByte(' ')
+		}
+	}
+
+	return strings.TrimSpace(strings.Join(strings.Fields(html.UnescapeString(b.String())), " "))
 }
