@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,84 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func indexIgnoreCaseZeroAlloc(s string, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			c1 := s[i+j]
+			c2 := substr[j]
+			if c1 >= 'A' && c1 <= 'Z' {
+				c1 += 'a' - 'A'
+			}
+			if c2 >= 'A' && c2 <= 'Z' {
+				c2 += 'a' - 'A'
+			}
+			if c1 != c2 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var builder strings.Builder
+	builder.Grow(len(input))
+	i := 0
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+		builder.WriteString(input[i : i+idx])
+		i += idx
+		endIdx := strings.IndexByte(input[i:], '>')
+		if endIdx == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+		tagContent := input[i : i+endIdx+1]
+		// ⚡ Bolt Optimization: Manually stripping <script> and <style> tags using strings.Index
+		// and strings.Builder avoids the high allocation and CPU cost of regexp.MustCompile
+		// for hot paths like htmlToText.
+		isScript := len(tagContent) >= 7 && strings.EqualFold(tagContent[1:7], "script") &&
+			(len(tagContent) == 7 || tagContent[7] == ' ' || tagContent[7] == '>' || tagContent[7] == '\n' || tagContent[7] == '\t' || tagContent[7] == '\r')
+		isStyle := len(tagContent) >= 6 && strings.EqualFold(tagContent[1:6], "style") &&
+			(len(tagContent) == 6 || tagContent[6] == ' ' || tagContent[6] == '>' || tagContent[6] == '\n' || tagContent[6] == '\t' || tagContent[6] == '\r')
+
+		if isScript {
+			closingIdx := indexIgnoreCaseZeroAlloc(input[i+endIdx+1:], "</script>")
+			if closingIdx != -1 {
+				builder.WriteByte(' ')
+				i += endIdx + 1 + closingIdx + 9
+			} else {
+				i += endIdx + 1
+			}
+		} else if isStyle {
+			closingIdx := indexIgnoreCaseZeroAlloc(input[i+endIdx+1:], "</style>")
+			if closingIdx != -1 {
+				builder.WriteByte(' ')
+				i += endIdx + 1 + closingIdx + 8
+			} else {
+				i += endIdx + 1
+			}
+		} else {
+			builder.WriteByte(' ')
+			i += endIdx + 1
+		}
+	}
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
