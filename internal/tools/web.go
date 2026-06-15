@@ -26,11 +26,32 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
+
+func findClosingTag(s, tag string) int {
+	tagLen := len(tag)
+	for i := 0; i <= len(s)-tagLen; i++ {
+		if s[i] == '<' && s[i+1] == '/' {
+			match := true
+			for j := 2; j < tagLen; j++ {
+				c1 := s[i+j]
+				c2 := tag[j]
+				if c1 >= 'A' && c1 <= 'Z' {
+					c1 += 'a' - 'A'
+				}
+				if c1 != c2 {
+					match = false
+					break
+				}
+			}
+			if match {
+				return i
+			}
+		}
+	}
+	return -1
+}
 
 // WebSearchInput 定义了 web_search 工具的输入参数。
 type WebSearchInput struct {
@@ -345,10 +366,57 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var builder strings.Builder
+	builder.Grow(len(input)) // preallocate
+
+	i := 0
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+
+		builder.WriteString(input[i : i+idx])
+		i += idx
+
+		if i+7 <= len(input) && strings.EqualFold(input[i:i+7], "<script") &&
+			(i+7 == len(input) || input[i+7] == ' ' || input[i+7] == '>' || input[i+7] == '\n' || input[i+7] == '\t' || input[i+7] == '\r') {
+
+			endIdx := findClosingTag(input[i:], "</script>")
+			if endIdx == -1 {
+				i += 7
+			} else {
+				i += endIdx + 9
+				builder.WriteByte(' ')
+			}
+			continue
+		}
+
+		if i+6 <= len(input) && strings.EqualFold(input[i:i+6], "<style") &&
+			(i+6 == len(input) || input[i+6] == ' ' || input[i+6] == '>' || input[i+6] == '\n' || input[i+6] == '\t' || input[i+6] == '\r') {
+
+			endIdx := findClosingTag(input[i:], "</style>")
+			if endIdx == -1 {
+				i += 6
+			} else {
+				i += endIdx + 8
+				builder.WriteByte(' ')
+			}
+			continue
+		}
+
+		endIdx := strings.IndexByte(input[i:], '>')
+		if endIdx == -1 {
+			builder.WriteByte('<')
+			i++
+		} else {
+			i += endIdx + 1
+			builder.WriteByte(' ')
+		}
+	}
+
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
