@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,93 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func containsIgnoreCase(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var builder strings.Builder
+	builder.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+
+		builder.WriteString(input[i : i+idx])
+		i += idx // i is now at '<'
+
+		// Find end of tag
+		end := strings.IndexByte(input[i:], '>')
+		if end == -1 {
+			// Unclosed <, write the rest
+			builder.WriteString(input[i:])
+			break
+		}
+
+		tagContent := input[i : i+end+1]
+
+		// Check for <script> or <style>
+		isScriptOrStyle := false
+		if len(tagContent) > 7 && strings.EqualFold(tagContent[1:7], "script") {
+			// check boundary
+			c := tagContent[7]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+				isScriptOrStyle = true
+				// Find closing </script>
+				closeIdx := containsIgnoreCase(input[i+end+1:], "</script>")
+				if closeIdx != -1 {
+					i += end + 1 + closeIdx + 9
+					builder.WriteByte(' ')
+					continue
+				} else {
+					// Unclosed tag, just skip start tag
+					i += end + 1
+					builder.WriteByte(' ')
+					continue
+				}
+			}
+		} else if len(tagContent) > 6 && strings.EqualFold(tagContent[1:6], "style") {
+			c := tagContent[6]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+				isScriptOrStyle = true
+				// Find closing </style>
+				closeIdx := containsIgnoreCase(input[i+end+1:], "</style>")
+				if closeIdx != -1 {
+					i += end + 1 + closeIdx + 8
+					builder.WriteByte(' ')
+					continue
+				} else {
+					// Unclosed tag, just skip start tag
+					i += end + 1
+					builder.WriteByte(' ')
+					continue
+				}
+			}
+		}
+
+		if !isScriptOrStyle {
+			i += end + 1
+			// Regular tags replaced by a space (matching original regex replacement behavior)
+			builder.WriteByte(' ')
+		}
+	}
+
+	s := html.UnescapeString(builder.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
