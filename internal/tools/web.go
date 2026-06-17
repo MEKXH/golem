@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,68 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// Fully allocation-free lookup for strings
+func indexEqualFold(s, substr string) int {
+	n := len(substr)
+	for i := 0; i <= len(s)-n; i++ {
+		if strings.EqualFold(s[i:i+n], substr) {
+			return i
+		}
+	}
+	return -1
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		c := input[i]
+		if c == '<' {
+			end := strings.IndexByte(input[i:], '>')
+			if end == -1 {
+				sb.WriteString(input[i:])
+				break
+			}
+
+			if end > 0 {
+				tagStart := input[i+1 : i+end]
+
+				// Handle script
+				if len(tagStart) >= 6 && strings.EqualFold(tagStart[:6], "script") {
+					if len(tagStart) == 6 || tagStart[6] == ' ' || tagStart[6] == '\t' || tagStart[6] == '\n' || tagStart[6] == '\r' {
+						closeIdx := indexEqualFold(input[i+end+1:], "</script>")
+						if closeIdx != -1 {
+							i += end + 1 + closeIdx + 9
+							sb.WriteByte(' ')
+							continue
+						}
+					}
+				}
+
+				// Handle style
+				if len(tagStart) >= 5 && strings.EqualFold(tagStart[:5], "style") {
+					if len(tagStart) == 5 || tagStart[5] == ' ' || tagStart[5] == '\t' || tagStart[5] == '\n' || tagStart[5] == '\r' {
+						closeIdx := indexEqualFold(input[i+end+1:], "</style>")
+						if closeIdx != -1 {
+							i += end + 1 + closeIdx + 8
+							sb.WriteByte(' ')
+							continue
+						}
+					}
+				}
+			}
+
+			i += end + 1
+			sb.WriteByte(' ')
+		} else {
+			sb.WriteByte(c)
+			i++
+		}
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
