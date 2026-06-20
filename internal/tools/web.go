@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,11 +341,81 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+// Performance Note: Manual string parsing is used here instead of regular
+// expressions (like (?is)<script[^>]*>.*?</script>) to significantly reduce
+// regex compilation overhead and minimize memory allocations when processing
+// large web payloads.
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+	inTag := false
+
+	i := 0
+	for i < len(input) {
+		if !inTag {
+			idx := strings.IndexByte(input[i:], '<')
+			if idx == -1 {
+				sb.WriteString(input[i:])
+				break
+			}
+			sb.WriteString(input[i : i+idx])
+			i += idx
+
+			if len(input) > i+7 {
+				if strings.EqualFold(input[i:i+7], "<script") {
+					c := input[i+7]
+					if c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+						endIdx := indexFold(input[i:], "</script>")
+						if endIdx != -1 {
+							i += endIdx + 9
+							sb.WriteByte(' ')
+							continue
+						}
+					}
+				} else if strings.EqualFold(input[i:i+6], "<style") {
+					c := input[i+6]
+					if c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+						endIdx := indexFold(input[i:], "</style>")
+						if endIdx != -1 {
+							i += endIdx + 8
+							sb.WriteByte(' ')
+							continue
+						}
+					}
+				}
+			}
+
+			inTag = true
+			i++
+		} else {
+			idx := strings.IndexByte(input[i:], '>')
+			if idx == -1 {
+				sb.WriteByte('<')
+				inTag = false
+				continue
+			}
+			i += idx + 1
+			inTag = false
+			sb.WriteByte(' ')
+		}
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
+}
+
+func indexFold(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
 }
