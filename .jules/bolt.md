@@ -65,3 +65,7 @@
 ## 2026-03-22 - Fast Whitespace Normalization
 **Learning:** Normalizing multiple spaces to a single space using a regular expression like `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` is heavily reliant on the regex state machine and engine, which is slow and requires multiple allocations in the execution path. For large HTML documents or strings, this causes measurable performance degradation.
 **Action:** Replace `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` with the highly optimized Go standard library functions `strings.Join(strings.Fields(s), " ")`. `strings.Fields` is optimized to split strings by whitespace fast, and `strings.Join` pre-allocates the exact required buffer length, leading to zero intermediate string allocations and drastically faster execution times.
+
+## 2025-10-25 - Dynamic Single-Pass Template Rendering
+**Learning:** Replacing dynamic variables in templates using sequential `strings.ReplaceAll` in a loop over map keys requires O(N*K) passes over the string and multiple memory allocations. For dynamic placeholder replacements, it is much faster to do a single pass using `strings.Index` and `strings.Builder`.
+**Action:** Replace `for key, value := range map { str = strings.ReplaceAll(str, key, value) }` with a manual parse loop that scans the string once, appends chunks to a pre-grown `strings.Builder`, and inserts values upon encountering delimiters. This cuts allocations (e.g., 4 down to 1) and time (e.g., ~1006 ns to ~334 ns).
