@@ -65,3 +65,7 @@
 ## 2026-03-22 - Fast Whitespace Normalization
 **Learning:** Normalizing multiple spaces to a single space using a regular expression like `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` is heavily reliant on the regex state machine and engine, which is slow and requires multiple allocations in the execution path. For large HTML documents or strings, this causes measurable performance degradation.
 **Action:** Replace `regexp.MustCompile("\\s+").ReplaceAllString(s, " ")` with the highly optimized Go standard library functions `strings.Join(strings.Fields(s), " ")`. `strings.Fields` is optimized to split strings by whitespace fast, and `strings.Join` pre-allocates the exact required buffer length, leading to zero intermediate string allocations and drastically faster execution times.
+
+## 2026-06-22 - Zero-Allocation Static Tag Extraction
+**Learning:** For extracting simple static tags (e.g., `<think>`) in hot paths, replacing `regexp.MustCompile` with manual parsing using `strings.Index` avoids regex engine overhead and reduces memory allocations.
+**Action:** Use `strings.Index` to find the start and end of tags instead of regular expressions to extract substrings when the tags have an exact static pattern.
