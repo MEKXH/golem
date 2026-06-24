@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -344,10 +341,70 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 	return utils.InferTool("web_fetch", "Fetch content from a URL", impl.execute)
 }
 
+func findEqualFold(s, substr string) int {
+	if len(substr) == 0 {
+		return 0
+	}
+	if len(s) < len(substr) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if strings.EqualFold(s[i:i+len(substr)], substr) {
+			return i
+		}
+	}
+	return -1
+}
+
+func isSpaceOrGreater(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>'
+}
+
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
+	var builder strings.Builder
+	builder.Grow(len(input))
+
+	i := 0
+	for i < len(input) {
+		idx := strings.IndexByte(input[i:], '<')
+		if idx == -1 {
+			builder.WriteString(input[i:])
+			break
+		}
+
+		builder.WriteString(input[i : i+idx])
+		i += idx
+
+		endIdx := strings.IndexByte(input[i:], '>')
+		if endIdx == -1 {
+			builder.WriteByte('<')
+			i++
+			continue
+		}
+
+		tagContent := input[i : i+endIdx+1]
+
+		if len(tagContent) >= 8 && strings.EqualFold(tagContent[1:7], "script") && isSpaceOrGreater(tagContent[7]) {
+			closeIdx := findEqualFold(input[i+endIdx+1:], "</script>")
+			if closeIdx != -1 {
+				i += endIdx + 1 + closeIdx + 9
+				builder.WriteByte(' ')
+				continue
+			}
+		} else if len(tagContent) >= 7 && strings.EqualFold(tagContent[1:6], "style") && isSpaceOrGreater(tagContent[6]) {
+			closeIdx := findEqualFold(input[i+endIdx+1:], "</style>")
+			if closeIdx != -1 {
+				i += endIdx + 1 + closeIdx + 8
+				builder.WriteByte(' ')
+				continue
+			}
+		}
+
+		i += endIdx + 1
+		builder.WriteByte(' ')
+	}
+
+	s := builder.String()
 	s = html.UnescapeString(s)
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
