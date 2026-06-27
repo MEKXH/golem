@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	htmlScriptRe    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	htmlStyleRe     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	htmlTagRe       = regexp.MustCompile(`(?s)<[^>]+>`)
 	ddgResultLinkRe = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 )
 
@@ -345,10 +342,63 @@ func NewWebFetchTool() (tool.InvokableTool, error) {
 }
 
 func htmlToText(input string) string {
-	s := htmlScriptRe.ReplaceAllString(input, " ")
-	s = htmlStyleRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
+	var sb strings.Builder
+	sb.Grow(len(input))
+
+	for i := 0; i < len(input); {
+		if input[i] == '<' {
+			// check for <script or <style
+			rem := input[i:]
+			if len(rem) >= 7 && strings.EqualFold(rem[:7], "<script") {
+				if len(rem) > 7 && (rem[7] == ' ' || rem[7] == '>' || rem[7] == '\n' || rem[7] == '\t' || rem[7] == '\r') {
+					end := -1
+					for j := 7; j <= len(rem)-9; j++ {
+						if rem[j] == '<' && strings.EqualFold(rem[j:j+9], "</script>") {
+							end = j + 9
+							break
+						}
+					}
+					if end != -1 {
+						i += end
+						sb.WriteByte(' ')
+						continue
+					}
+				}
+			} else if len(rem) >= 6 && strings.EqualFold(rem[:6], "<style") {
+				if len(rem) > 6 && (rem[6] == ' ' || rem[6] == '>' || rem[6] == '\n' || rem[6] == '\t' || rem[6] == '\r') {
+					end := -1
+					for j := 6; j <= len(rem)-8; j++ {
+						if rem[j] == '<' && strings.EqualFold(rem[j:j+8], "</style>") {
+							end = j + 8
+							break
+						}
+					}
+					if end != -1 {
+						i += end
+						sb.WriteByte(' ')
+						continue
+					}
+				}
+			}
+
+			// normal tag
+			end := strings.IndexByte(rem, '>')
+			if end != -1 {
+				i += end + 1
+				sb.WriteByte(' ')
+				continue
+			} else {
+				// unclosed tag
+				sb.WriteString(rem)
+				break
+			}
+		} else {
+			sb.WriteByte(input[i])
+			i++
+		}
+	}
+
+	s := html.UnescapeString(sb.String())
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(s)
 }
