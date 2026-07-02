@@ -32,3 +32,7 @@
 ## 2026-04-14 - Custom Toggle Button Accessibility
 **Learning:** A group of toggle buttons (like a Locale switcher `[EN | 中]`) that changes state dynamically needs explicit ARIA attributes to be understandable to screen reader users. The visual active state (e.g., a darker background) is not automatically conveyed to assistive technologies.
 **Action:** For custom toggle button groups in Vue, wrap the group in an element with `role="group"` (and optionally `aria-label`) to denote the relationship, and use the dynamically bound `:aria-pressed="condition"` attribute on individual buttons so screen readers announce which option is currently active.
+
+## 2025-05-18 - Chat Log Accessibility and Auto-scrolling
+**Learning:** Dynamic chat or log interfaces lacking `role="log"` and `aria-live` cause screen readers to miss new entries. Furthermore, native browser scrolling requires programmatic `scrollTop` assignment using `{ flush: 'post' }` in Vue to ensure DOM updates happen before scrolling.
+**Action:** Always implement auto-scrolling by binding a `ref` to the scrollable container and watching the data source length and loading states with `{ flush: 'post' }` to set `scrollTop = scrollHeight`. Additionally, ensure screen reader accessibility by applying `role="log"`, `aria-live="polite"`, and conditionally `:aria-busy` to the container.
