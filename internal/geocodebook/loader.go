@@ -143,10 +143,41 @@ func (l *Loader) RenderPattern(name string, values map[string]string) (*Rendered
 		resolved[key] = value
 	}
 
-	sql := found.Template
-	for key, value := range resolved {
-		sql = strings.ReplaceAll(sql, "{{"+key+"}}", value)
+	// Optimization: Use a single-pass strings.Builder approach instead of sequential strings.ReplaceAll
+	// over the map to reduce intermediate allocations and O(N*K) time complexity.
+	var builder strings.Builder
+	builder.Grow(len(found.Template) + len(found.Template)/2)
+
+	remaining := found.Template
+	for {
+		startIdx := strings.Index(remaining, "{{")
+		if startIdx == -1 {
+			builder.WriteString(remaining)
+			break
+		}
+
+		builder.WriteString(remaining[:startIdx])
+		remaining = remaining[startIdx+2:]
+
+		endIdx := strings.Index(remaining, "}}")
+		if endIdx == -1 {
+			builder.WriteString("{{")
+			builder.WriteString(remaining)
+			break
+		}
+
+		key := remaining[:endIdx]
+		if val, ok := resolved[key]; ok {
+			builder.WriteString(val)
+		} else {
+			builder.WriteString("{{")
+			builder.WriteString(key)
+			builder.WriteString("}}")
+		}
+
+		remaining = remaining[endIdx+2:]
 	}
+	sql := builder.String()
 	if strings.Contains(sql, "{{") {
 		return nil, fmt.Errorf("unresolved placeholders remain in rendered SQL")
 	}
